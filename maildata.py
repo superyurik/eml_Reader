@@ -1,4 +1,12 @@
+import base64
 import json
+import mimetypes
+from dataclasses import dataclass
+from io import BytesIO
+from urllib.parse import unquote
+from PySide6.QtCore import QBuffer, QIODevice
+from PySide6.QtGui import QImageReader
+from docx.shared import Pt
 import os
 import re
 import tempfile
@@ -57,14 +65,92 @@ def decode(part):
     return clean(payload.decode("utf-8", "replace"))
 
 
-def safe_html(source):
+@dataclass
+class Attachment:
+    name: str
+    data: bytes
+    inline: bool = False
+
+    def save(self, folder):
+        path = folder / self.name
+        for n in range(1, 10001):
+            target = path if n == 1 else path.with_name(f"{path.stem} ({n}){path.suffix}")
+            try:
+                output = target.open("xb")
+            except FileExistsError:
+                continue
+            try:
+                with output:
+                    output.write(self.data)
+            except OSError:
+                target.unlink(missing_ok=True)
+                raise
+            return target
+        raise FileExistsError(self.name)
+
+
+def filename(part, number):
+    ext = ".eml" if part.get_content_type() == "message/rfc822" else (
+        mimetypes.guess_extension(part.get_content_type()) or ".bin")
+    name = re.split(r"[/\\]", part.get_filename() or "")[-1]
+    name = re.sub(r'[\x00-\x1f<>:"|?*\u202a-\u202e\u2066-\u2069]', "_", name).strip(" .")
+    if not name:
+        name = f"Вложение {number}{ext}"
+    if re.fullmatch(r"CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]", name.split(".")[0].strip(), re.I):
+        name = "_" + name
+    return name if len(name) <= 150 else name[:125] + Path(name).suffix[:20]
+
+
+def parts(msg, body):
+    if msg is body:
+        return
+    if msg.get_content_maintype() == "multipart" and msg.is_multipart():
+        for child in msg.iter_parts():
+            yield from parts(child, body)
+    elif (msg.is_attachment() or msg.get_filename() or
+          msg.get_content_type() not in ("text/plain", "text/html")):
+        yield msg
+
+
+def image_png(raw):
+    buf = QBuffer()
+    buf.setData(raw)
+    buf.open(QIODevice.ReadOnly)
+    reader = QImageReader(buf)
+    if bytes(reader.format()) not in (b"png", b"gif", b"jpeg", b"bmp", b"webp"):
+        return None
+    size = reader.size()
+    if not size.isValid() or size.width() * size.height() > 16000000:
+        return None
+    image = reader.read()
+    out = QBuffer()
+    out.open(QIODevice.WriteOnly)
+    if image.save(out, "PNG"):
+        return bytes(out.data()), image.width()
+
+
+def safe_html(source, resources, images):
     soup = BeautifulSoup(source, "html.parser")
     for tag in soup.find_all(["head", "style", "script", "iframe", "object", "svg"]):
         tag.decompose()
     allowed = set("p div br strong b em i u s blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 table tr td th hr sub sup".split())
     for tag in soup.find_all(True):
         if tag.name == "img":
-            tag.replace_with(tag.get("alt") or "[Изображение]")
+            src = unquote(tag.get("src", "")).strip().casefold()
+            item = resources.get(src)
+            png = image_png(item.data) if item else None
+            if png:
+                item.inline = True
+                data, width = png
+                requested = str(tag.get("width", ""))
+                if re.fullmatch(r"[1-9]\d{0,4}", requested):
+                    width = int(requested)
+                width = min(width, 680)
+                images.append((data, width))
+                tag.attrs = {"src": "data:image/png;base64," + base64.b64encode(data).decode(),
+                             "width": str(width)}
+            else:
+                tag.replace_with(tag.get("alt") or "[Изображение]")
         elif tag.name in allowed:
             tag.attrs.clear()
         else:
@@ -83,15 +169,29 @@ class Mail:
         self.fields = [(label, value) for key, label in LABELS.items()
                        for name, value in self.headers if name.lower() == key]
         self.subject = clean(msg.get("Subject") or "(Без темы)")
-        self.files = [clean(p.get_filename() or p.get_content_type()) for p in msg.iter_attachments()]
-        if self.files:
-            self.fields.append(("Вложения", ", ".join(self.files)))
         part = msg.get_body(preferencelist=("html", "plain"))
+        self.files, self.images, resources = [], [], {}
+        for i, p in enumerate(parts(msg, part), 1):
+            payload = p.get_payload(decode=True)
+            if payload is None and p.is_multipart():
+                payload = p.get_payload(0).as_bytes(policy=policy.SMTP)
+            item = Attachment(filename(p, i), payload or b"")
+            self.files.append(item)
+            cid = str(p.get("Content-ID", "")).strip(" <>\t")
+            if cid:
+                resources[("cid:" + cid).casefold()] = item
+            for key in (p.get("Content-Location"), item.name):
+                if key:
+                    resources.setdefault(unquote(str(key)).casefold(), item)
         source = decode(part) if part else ""
         if part and part.get_content_subtype() == "html":
-            body = safe_html(source)
+            body = safe_html(source, resources, self.images)
         else:
             body = escape(source.replace("\r\n", "\n")).replace("\n", "<br>")
+        self.files.sort(key=lambda f: f.inline)
+        names = [f.name for f in self.files if not f.inline]
+        if names:
+            self.fields.append(("Вложения", ", ".join(names)))
         self.body = body or "<i>Письмо без текста</i>"
         info = "".join(f'<p><b>{label}</b> &nbsp; {escape(value)}</p>'
                        for label, value in self.fields if label != "Тема")
@@ -105,5 +205,11 @@ class Mail:
                 p = doc.add_paragraph()
                 p.add_run(key + ": ").bold = True
                 p.add_run(value)
-        doc.add_paragraph(clean(text))
+        chunks = clean(text).split("\ufffc")
+        paragraph = doc.add_paragraph(chunks[0])
+        for i, chunk in enumerate(chunks[1:]):
+            if i < len(self.images):
+                data, width = self.images[i]
+                paragraph.add_run().add_picture(BytesIO(data), width=Pt(min(width * .75, 430)))
+            paragraph.add_run(chunk)
         doc.save(str(path))

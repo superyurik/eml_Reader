@@ -1,5 +1,8 @@
 import json
 import sys
+import tempfile
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt
@@ -119,6 +122,27 @@ class Reader(QMainWindow):
             widget.setAcceptDrops(False)
             widget.document().setDocumentMargin(24)
             self.tabs.addTab(widget, name)
+        self.temp = tempfile.TemporaryDirectory(prefix="EMLReader-", ignore_cleanup_errors=True)
+        panel = QWidget()
+        box = QVBoxLayout(panel)
+        buttons = QHBoxLayout()
+        box.addLayout(buttons)
+        self.attachments = QListWidget()
+        self.attachments.setAcceptDrops(False)
+        self.attachments.itemActivated.connect(self.open_attachment)
+        for caption, action in [
+            ("Открыть", self.open_attachment),
+            ("Сохранить в папку…", lambda: self.save_files(False)),
+            ("Сохранить все…", lambda: self.save_files(True)),
+        ]:
+            button_widget = QPushButton(caption)
+            button_widget.clicked.connect(action)
+            buttons.addWidget(button_widget)
+        buttons.addStretch()
+        box.addWidget(self.attachments)
+        box.addWidget(QLabel("Двойной щелчок открывает временную копию. Для работы с файлом сохраните его в папку."))
+        self.file_tab = self.tabs.addTab(panel, "Вложения (0)")
+        self.tabs.setTabEnabled(self.file_tab, False)
         self.view.setHtml("<center><br><br><br><h2>Откройте письмо</h2>"
                           "Перетащите сюда файл .eml или нажмите Ctrl+O</center>")
         self.status = QLabel("Готово")
@@ -126,6 +150,45 @@ class Reader(QMainWindow):
         self.status.setMinimumWidth(0)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+
+    def open_attachment(self):
+        row = self.attachments.currentRow()
+        if row < 0:
+            return
+        item = self.mail.files[row]
+        allowed = ".pdf .doc .docx .xls .xlsx .ppt .pptx .rtf .txt .csv .png .jpg .jpeg .gif .bmp .webp .tif .tiff .zip .rar .7z .odt .ods .eml .mp3 .mp4"
+        if Path(item.name).suffix.lower() not in allowed.split():
+            QMessageBox.information(self, "Вложение", "Для этого типа файла доступно только сохранение в папку.")
+            return
+        if QMessageBox.question(self, "Открыть вложение?",
+                                f"Откройте файл только если доверяете отправителю.\n\n{item.name}",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            path = item.save(Path(self.temp.name))
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                raise OSError("Не удалось запустить программу для этого типа файла.")
+        except OSError as error:
+            QMessageBox.warning(self, "Вложение", str(error))
+
+    def save_files(self, save_all):
+        row = self.attachments.currentRow()
+        if row < 0 and not save_all:
+            return
+        items = self.mail.files if save_all else [self.mail.files[row]]
+        folder = QFileDialog.getExistingDirectory(self, "Папка для вложений", str(self.current.parent))
+        if not folder:
+            return
+        saved, errors = [], []
+        for item in items:
+            try:
+                saved.append(item.save(Path(folder)))
+            except OSError as error:
+                errors.append(f"{item.name} — {error}")
+        result = str(saved[0]) if len(saved) == 1 else folder
+        self.status.setText(f"Сохранено файлов {len(saved)} из {len(items)}  •  {result}")
+        if errors:
+            QMessageBox.warning(self, "Не удалось сохранить файлы", "\n".join(errors))
 
     def refresh(self):
         self.history.clear()
@@ -184,6 +247,13 @@ class Reader(QMainWindow):
             QMessageBox.warning(self, "Не удалось открыть письмо", str(error))
             return
         self.mail, self.text, self.current = mail, text, path
+        self.attachments.clear()
+        for item in mail.files:
+            kind = "   •   Встроенное изображение" if item.inline else ""
+            self.attachments.addItem(f"{item.name}     {len(item.data) / 1024:.1f} КБ{kind}")
+        self.attachments.setCurrentRow(0)
+        self.tabs.setTabEnabled(self.file_tab, bool(mail.files))
+        self.tabs.setTabText(self.file_tab, f"Вложения ({len(mail.files)})")
         self.setWindowTitle(f"{path.name} — EML Reader")
         self.view.setHtml(mail.html)
         headers = "\n".join(f"{k}: {v}" for k, v in mail.headers)
@@ -194,6 +264,7 @@ class Reader(QMainWindow):
         def add(menu, name, value):
             menu.addAction(name, lambda: QApplication.clipboard().setText(value))
 
+        text = text.replace("\ufffc", "[Изображение]")
         add(self.menu, "Всё письмо", headers + "\n\n" + text)
         add(self.menu, "Текст письма", text)
         add(self.menu, "Все заголовки", headers)

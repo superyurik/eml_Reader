@@ -25,6 +25,16 @@
 - Меню **Копировать** позволяет получить всё письмо (заголовки и текст), только текст, все заголовки или значение отдельного поля.
 - Для служебных полей выберите **Копировать → Отдельный заголовок**. В меню видна начальная часть значения, в буфер попадёт полное значение. Копируется декодированный текст, без двоичного содержимого вложений.
 
+### Вложения и изображения
+
+Откройте вкладку **Вложения**. В скобках указано количество файлов, включая встроенные изображения. У каждого файла видны имя и размер.
+
+1. Дважды щёлкните файл или выберите его и нажмите **Открыть**. После подтверждения Windows откроет временную копию в связанной программе. Делайте это только для писем от доверенных отправителей. Для распространённых документов, архивов, медиа и изображений доступно открытие. Остальные типы можно сохранить.
+2. Чтобы оставить копию на диске, выберите файл, нажмите **Сохранить в папку…** и укажите папку. Изменения временной копии в письмо не переносятся.
+3. **Сохранить все…** выгружает в выбранную папку все файлы, включая логотипы. Если имя занято, программа добавляет номер, например `счёт (2).pdf`. Исходные файлы остаются без изменений.
+
+Логотипы и другие растровые изображения, встроенные в HTML-письмо через Content-ID или Content-Location, отображаются в письме, при печати, в PDF и DOCX. Для анимированного GIF отображается первый кадр. При сохранении вложения сохраняется исходный GIF.
+
 ### Печать и документы
 
 | Действие | Как пользоваться |
@@ -45,7 +55,7 @@
 
 ### Ограничения и устранение проблем
 
-- Программа читает локальные MIME-письма. Если есть HTML и обычный текст, выбирается HTML. Поддерживается базовое форматирование. Скрипты, стили и внешние ресурсы исключаются. Изображения заменяются описанием или пометкой. Вложения не открываются и не включаются в документы как файлы.
+- Для MIME-писем предпочтение отдаётся HTML с базовым форматированием. Скрипты и стили удаляются. Внешние изображения не загружаются. Для отсутствующих и неподдерживаемых изображений выводится описание или пометка. Документы из вложений сохраняйте отдельно.
 - При отсутствии кодировки программа пробует UTF-8 и Windows-1251. Для повреждённых и зашифрованных писем корректное отображение не гарантируется.
 - Если история не сохраняется, перенесите EXE в доступную для записи папку. Если письмо перемещено, откройте его по новому пути. Если не удаётся перезаписать документ, закройте его в другой программе.
 - EXE без цифровой подписи. Для проверки файла сравните SHA-256 с указанным ниже. Инструкция по сборке находится в конце страницы.
@@ -73,6 +83,16 @@
 - Choose **Копировать** (Copy) to copy the entire message (headers and body), the body, all headers or a specific field.
 - **Отдельный заголовок** (Individual header) lists each header with a short preview. Selecting one copies its full decoded value. Binary attachments are excluded.
 
+### Attachments and inline images
+
+The **Вложения** (Attachments) tab shows a file count, names and sizes. Embedded images appear at the end of the list.
+
+1. Double-click an item or select **Открыть** (Open). Confirm only if you trust the sender. Windows opens a temporary copy in the associated application. Common document, archive, media and image formats support direct opening. Other types are available for saving only.
+2. Select a file and click **Сохранить в папку…** (Save to folder) to keep a copy. Changes to a temporary copy do not update the original message.
+3. Click **Сохранить все…** (Save all) and choose a destination to extract every file, including embedded logos. Existing files are preserved. Duplicate names receive a number such as `invoice (2).pdf`.
+
+Embedded raster images referenced by Content-ID or Content-Location appear in the message, print preview, printouts, PDF and DOCX. Animated GIFs display their first frame. Saving the attachment preserves the original GIF.
+
 ### Printing and exporting
 
 | Control | Action |
@@ -93,7 +113,7 @@ The application writes `settings.json` in UTF-8 beside the executable. It stores
 
 ### Limitations and troubleshooting
 
-- The viewer prefers HTML over plain text in multipart messages. It preserves basic formatting and removes scripts, styles and external resources. Images appear as alternative text or placeholders. Attachments are listed by name and cannot be opened or embedded in exports.
+- The viewer prefers HTML over plain text in multipart messages. It preserves basic formatting and removes scripts and styles. Remote images are never fetched. Missing or unsupported images appear as alternative text or placeholders. Save attached documents separately.
 - If the charset is missing, the reader tries UTF-8 and Windows-1251. Damaged or encrypted messages may display incorrectly.
 - If settings do not persist, move the EXE to a writable folder. Reopen moved messages from their new location. If an export fails, close any application holding the destination file open.
 - The executable is unsigned. You can check its SHA-256 below.
@@ -104,7 +124,7 @@ The application writes `settings.json` in UTF-8 beside the executable. It stores
 Get-FileHash ".\portable\EML Reader.exe" -Algorithm SHA256
 ```
 
-`5EB7450A1CC55081995F820400BAB32B19832131F1C238C17A0F1159995C6BB3`
+`879267696146599863DA7960F832CB5B6003A66DDD26A7106507F5E7B61CF423`
 
 ## Сборка из исходников / Build from source
 
